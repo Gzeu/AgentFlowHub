@@ -1,0 +1,327 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User Management
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  emailVerified DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  accounts   Account[]
+  sessions   Session[]
+  workflows  Workflow[]
+  agents     Agent[]
+  executions WorkflowExecution[]
+  apiKeys    ApiKey[]
+  
+  // Team membership (for future)
+  teamMemberships TeamMember[]
+  
+  @@map("users")
+}
+
+// NextAuth.js Models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verificationtokens")
+}
+
+// Core Models
+model Workflow {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  status      WorkflowStatus @default(DRAFT)
+  version     Int      @default(1)
+  
+  // Workflow Definition (JSON)
+  definition  Json     // React Flow nodes and edges
+  
+  // Metadata
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  publishedAt DateTime?
+  
+  // Owner
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Relations
+  executions  WorkflowExecution[]
+  triggers    WorkflowTrigger[]
+  
+  // Tags and categorization
+  tags        String[]
+  category    String?
+  isPublic    Boolean  @default(false)
+  isTemplate  Boolean  @default(false)
+  
+  @@map("workflows")
+}
+
+model Agent {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  type        AgentType
+  
+  // Agent Configuration
+  config      Json     // Model, temperature, system prompt, etc.
+  
+  // Capabilities
+  capabilities Json    // Available tools and functions
+  
+  // Metadata
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Owner
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Relations
+  executions  AgentExecution[]
+  
+  // Status
+  isActive    Boolean  @default(true)
+  version     String   @default("1.0.0")
+  
+  @@map("agents")
+}
+
+model WorkflowExecution {
+  id          String   @id @default(cuid())
+  workflowId  String
+  workflow    Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  
+  // Execution details
+  status      ExecutionStatus @default(RUNNING)
+  startedAt   DateTime @default(now())
+  completedAt DateTime?
+  duration    Int?     // milliseconds
+  
+  // Input/Output
+  input       Json?
+  output      Json?
+  error       String?
+  
+  // Triggered by
+  triggeredBy String?  // manual, webhook, schedule, etc.
+  
+  // User context
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Relations
+  agentExecutions AgentExecution[]
+  logs            ExecutionLog[]
+  
+  @@map("workflow_executions")
+}
+
+model AgentExecution {
+  id                  String   @id @default(cuid())
+  workflowExecutionId String
+  workflowExecution   WorkflowExecution @relation(fields: [workflowExecutionId], references: [id], onDelete: Cascade)
+  
+  agentId             String
+  agent               Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  
+  // Execution details
+  status              ExecutionStatus @default(RUNNING)
+  startedAt           DateTime @default(now())
+  completedAt         DateTime?
+  duration            Int?     // milliseconds
+  
+  // Input/Output
+  input               Json?
+  output              Json?
+  error               String?
+  
+  // Token usage (for cost tracking)
+  tokensUsed          Int?
+  cost                Float?
+  
+  @@map("agent_executions")
+}
+
+model ExecutionLog {
+  id                  String   @id @default(cuid())
+  workflowExecutionId String
+  workflowExecution   WorkflowExecution @relation(fields: [workflowExecutionId], references: [id], onDelete: Cascade)
+  
+  level               LogLevel @default(INFO)
+  message             String
+  timestamp           DateTime @default(now())
+  
+  // Additional context
+  metadata            Json?
+  
+  @@map("execution_logs")
+}
+
+model WorkflowTrigger {
+  id         String   @id @default(cuid())
+  workflowId String
+  workflow   Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  
+  type       TriggerType
+  config     Json     // Webhook URL, cron expression, etc.
+  
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  
+  @@map("workflow_triggers")
+}
+
+model ApiKey {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  name      String
+  key       String   @unique // hashed
+  
+  // Permissions
+  permissions Json   // ['read', 'write', 'execute']
+  
+  // Usage tracking
+  usageCount  Int      @default(0)
+  lastUsedAt  DateTime?
+  
+  // Lifecycle
+  expiresAt   DateTime?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@map("api_keys")
+}
+
+// Team Management (Future)
+model Team {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  members     TeamMember[]
+  
+  @@map("teams")
+}
+
+model TeamMember {
+  id     String   @id @default(cuid())
+  teamId String
+  team   Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  role      TeamRole @default(MEMBER)
+  joinedAt  DateTime @default(now())
+  
+  @@unique([teamId, userId])
+  @@map("team_members")
+}
+
+// Enums
+enum WorkflowStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+  DEPRECATED
+}
+
+enum AgentType {
+  CONVERSATIONAL
+  TASK_EXECUTOR
+  DATA_PROCESSOR
+  CONTENT_GENERATOR
+  RESEARCHER
+  COORDINATOR
+  CUSTOM
+}
+
+enum ExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  TIMEOUT
+}
+
+enum LogLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+  FATAL
+}
+
+enum TriggerType {
+  MANUAL
+  WEBHOOK
+  SCHEDULE
+  EVENT
+  API
+}
+
+enum TeamRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
