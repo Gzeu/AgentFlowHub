@@ -1,0 +1,132 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: agentflowhub_postgres
+    environment:
+      POSTGRES_DB: agentflowhub
+      POSTGRES_USER: agentflowhub
+      POSTGRES_PASSWORD: agentflowhub123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./prisma/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - agentflowhub
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentflowhub"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache & Queue
+  redis:
+    image: redis:7-alpine
+    container_name: agentflowhub_redis
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - agentflowhub
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Main Application (Development)
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: agentflowhub_app
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - DATABASE_URL=postgresql://agentflowhub:agentflowhub123@postgres:5432/agentflowhub
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - /app/.next
+    networks:
+      - agentflowhub
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: npm run dev
+
+  # Prisma Studio (Optional)
+  prisma-studio:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: agentflowhub_prisma
+    ports:
+      - "5555:5555"
+    environment:
+      - DATABASE_URL=postgresql://agentflowhub:agentflowhub123@postgres:5432/agentflowhub
+    volumes:
+      - .:/app
+    networks:
+      - agentflowhub
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: npx prisma studio --port 5555 --hostname 0.0.0.0
+    profiles:
+      - tools
+
+  # pgAdmin (Optional)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: agentflowhub_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@agentflowhub.com
+      PGADMIN_DEFAULT_PASSWORD: admin123
+    ports:
+      - "8080:80"
+    networks:
+      - agentflowhub
+    depends_on:
+      - postgres
+    profiles:
+      - tools
+
+  # Redis Commander (Optional)
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: agentflowhub_redis_commander
+    environment:
+      - REDIS_HOSTS=local:redis:6379
+    ports:
+      - "8081:8081"
+    networks:
+      - agentflowhub
+    depends_on:
+      - redis
+    profiles:
+      - tools
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  agentflowhub:
+    driver: bridge
+
+# Usage:
+# Development: docker-compose up
+# With tools: docker-compose --profile tools up
+# Production: docker-compose -f docker-compose.prod.yml up -d
