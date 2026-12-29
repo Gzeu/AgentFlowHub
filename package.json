@@ -91,7 +91,7 @@
     "langchain": "^0.1.0",
     "lucide-react": "^0.303.0",
     "next": "^14.0.4",
-    "openai": "^4.24.1",
+    "openai": "^7.82.1",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-flow-renderer": "^10.3.17",
